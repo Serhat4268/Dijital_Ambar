@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>İçecek Rafı </title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0a14;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    color: #e0e0e0;
+  }
+  #canvas-container {
+    width: 100vw;
+    height: 100vh;
+    position: relative;
+  }
+  canvas { display: block; }
+
+  #ui-overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+  }
+
+  #title {
+    position: absolute;
+    top: 24px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 16px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    color: #fff;
+    text-shadow: 0 0 20px rgba(120,200,255,0.7);
+    background: rgba(10,10,20,0.7);
+    padding: 8px 24px;
+    border: 1px solid rgba(120,200,255,0.25);
+    border-radius: 2px;
+    white-space: nowrap;
+  }
+
+  #controls {
+    position: absolute;
+    bottom: 20px; left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 8px;
+    pointer-events: all;
+  }
+
+  .ctrl-btn {
+    background: rgba(15,20,35,0.85);
+    border: 1px solid rgba(100,180,255,0.35);
+    color: #a0d4ff;
+    padding: 8px 14px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: all 0.2s;
+    border-radius: 2px;
+    font-family: 'Courier New', monospace;
+  }
+  .ctrl-btn:hover {
+    background: rgba(60,120,200,0.4);
+    border-color: rgba(100,180,255,0.7);
+    color: #fff;
+    box-shadow: 0 0 16px rgba(80,160,255,0.3);
+  }
+
+  #legend {
+    position: absolute;
+    left: 15px;
+    top: 80px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: rgba(10,12,22,0.82);
+    border: 1px solid rgba(100,180,255,0.2);
+    padding: 10px 12px;
+    border-radius: 4px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: #b0c8e0;
+  }
+  .legend-dot {
+    width: 10px; height: 10px;
+    border-radius: 2px;
+    flex-shrink: 0;
+    border: 1px solid rgba(255,255,255,0.2);
+  }
+
+  #hint {
+    position: absolute;
+    bottom: 70px; left: 50%;
+    transform: translateX(-50%);
+    font-size: 9px;
+    letter-spacing: 1px;
+    color: rgba(150,190,220,0.5);
+    text-align: center;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <div id="ui-overlay">
+    <div id="title">🧃 AKILLI RAF SİSTEMİ</div>
+
+    <div id="legend"></div>
+
+    <div id="hint">DÖNDÜR: Sol Tık (Maks 120°) | YAKINLAŞTIR: Scroll</div>
+
+    <div id="controls">
+      <button class="ctrl-btn" onclick="resetCamera()">↺ SIFIRLA</button>
+      <button class="ctrl-btn" onclick="autoRotateToggle()">⟳ OTO</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ─── SHELF DATA ────────────────────────────────────────────────────────────
+const shelfData = [
+  { name: "Cola", color: 0xcc1111, capColor: 0x888888, labelColor: 0xff3333, bodyColor: 0xcc1111, glowColor: 0xff2222, shape: "can", icon: "🥤" },
+  { name: "Meyve Suyu", color: 0xff8800, capColor: 0xffcc00, labelColor: 0xffaa00, bodyColor: 0xff8800, glowColor: 0xffaa00, shape: "bottle", icon: "🍊" },
+  { name: "Su", color: 0x3399ff, capColor: 0x0055cc, labelColor: 0x66bbff, bodyColor: 0x88ccff, glowColor: 0x44aaff, shape: "bottle", icon: "💧" },
+  { name: "Enerji İçeceği", color: 0x22ee44, capColor: 0x111111, labelColor: 0x44ff66, bodyColor: 0x22aa33, glowColor: 0x33ff55, shape: "can", icon: "⚡" }
+];
+
+// ŞİŞE DİZİSİ
+const products = [];
+
+// ─── SCENE SETUP ───────────────────────────────────────────────────────────
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a14);
+scene.fog = new THREE.Fog(0x0a0a14, 30, 80);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+camera.position.set(0, 0, 24);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+// ─── LIGHTING ──────────────────────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0x334466, 0.8);
+scene.add(ambientLight);
+
+const mainLight = new THREE.DirectionalLight(0xffffff, 1.2);
+mainLight.position.set(8, 15, 10);
+mainLight.castShadow = true;
+scene.add(mainLight);
+
+// ─── SHAPE HELPERS ─────────────────────────────────────────────────────────
+function makeCan(data) {
+  const group = new THREE.Group();
+  const bodyGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.85, 20);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: data.bodyColor, metalness: 0.7, roughness: 0.25,
+    emissive: data.glowColor, emissiveIntensity: 0.08
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true; group.add(body);
+
+  const topGeo = new THREE.CylinderGeometry(0.18, 0.28, 0.18, 20);
+  const topMesh = new THREE.Mesh(topGeo, bodyMat);
+  topMesh.position.y = 0.515; group.add(topMesh);
+
+  const capGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.06, 20);
+  const capMat = new THREE.MeshStandardMaterial({ color: data.capColor, metalness: 0.9, roughness: 0.2 });
+  const cap = new THREE.Mesh(capGeo, capMat);
+  cap.position.y = 0.63; group.add(cap);
+
+  const labelGeo = new THREE.CylinderGeometry(0.285, 0.285, 0.5, 20, 1, true);
+  const labelMat = new THREE.MeshStandardMaterial({ color: data.labelColor, metalness: 0.1, roughness: 0.8, transparent: true, opacity: 0.85 });
+  const label = new THREE.Mesh(labelGeo, labelMat);
+  group.add(label);
+
+  return group;
+}
+
+function makeBottle(data) {
+  const group = new THREE.Group();
+  const bodyGeo = new THREE.CylinderGeometry(0.24, 0.22, 0.7, 18);
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: data.bodyColor, metalness: 0.0, roughness: 0.05, transmission: 0.55, opacity: 0.85, transparent: true,
+    emissive: data.glowColor, emissiveIntensity: 0.04
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true; group.add(body);
+
+  const shoulderGeo = new THREE.CylinderGeometry(0.14, 0.24, 0.22, 18);
+  const shoulder = new THREE.Mesh(shoulderGeo, bodyMat);
+  shoulder.position.y = 0.46; group.add(shoulder);
+
+  const neckGeo = new THREE.CylinderGeometry(0.09, 0.14, 0.22, 18);
+  const neck = new THREE.Mesh(neckGeo, bodyMat);
+  neck.position.y = 0.68; group.add(neck);
+
+  const capGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.1, 18);
+  const capMat = new THREE.MeshStandardMaterial({ color: data.capColor, metalness: 0.3, roughness: 0.5 });
+  const cap = new THREE.Mesh(capGeo, capMat);
+  cap.position.y = 0.84; group.add(cap);
+
+  const labelGeo = new THREE.CylinderGeometry(0.245, 0.225, 0.4, 18, 1, true);
+  const labelMat = new THREE.MeshStandardMaterial({ color: data.labelColor, metalness: 0.0, roughness: 0.9, transparent: true, opacity: 0.75 });
+  const label = new THREE.Mesh(labelGeo, labelMat);
+  label.position.y = -0.05; group.add(label);
+
+  return group;
+}
+
+// ─── 4x4 KAPALI SİSTEM RAF ÜNİTESİ ─────────────────────────────────────────
+const shelfGroup = new THREE.Group();
+scene.add(shelfGroup);
+
+const SHELF_W = 6.5; 
+const SHELF_D = 2.2;
+const SHELF_H = 0.1;
+const SHELF_SPACING = 2.1;
+const NUM_SHELVES = 4;        
+const PRODUCTS_PER_SHELF = 4; 
+const SHELF_START_Y = -((NUM_SHELVES - 1) * SHELF_SPACING) / 2;
+
+const woodMat = new THREE.MeshStandardMaterial({ color: 0x5a3a1a, metalness: 0.05, roughness: 0.85 });
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a1a08, metalness: 0.1, roughness: 0.8 });
+
+// Yan Paneller (Boyutları 4 rafa göre tam dengelendi)
+const sideHeight = NUM_SHELVES * SHELF_SPACING + 0.4;
+const sideGeo = new THREE.BoxGeometry(0.15, sideHeight, SHELF_D);
+
+const leftPanel = new THREE.Mesh(sideGeo, frameMat);
+leftPanel.position.set(-(SHELF_W / 2 + 0.075), 0, 0);
+leftPanel.castShadow = true; leftPanel.receiveShadow = true;
+shelfGroup.add(leftPanel);
+
+const rightPanel = new THREE.Mesh(sideGeo, frameMat);
+rightPanel.position.set((SHELF_W / 2 + 0.075), 0, 0);
+rightPanel.castShadow = true; rightPanel.receiveShadow = true;
+shelfGroup.add(rightPanel);
+
+// 🚨 ARKA AHŞAP PANEL (Yeniden Hesaplandı, Boşluk Tamamen Kapatıldı )
+const backGeo = new THREE.BoxGeometry(SHELF_W + 0.3, sideHeight, 0.1);
+const backMat = new THREE.MeshStandardMaterial({ color: 0x3d2510, metalness: 0.05, roughness: 0.9 });
+const backPanel = new THREE.Mesh(backGeo, backMat);
+// Raf derinliğinin tam arkasına yapıştırıyoruz
+backPanel.position.set(0, 0, -(SHELF_D / 2 - 0.05));
+backPanel.receiveShadow = true;
+shelfGroup.add(backPanel);
+
+// Raflar ve Ürünler
+for (let s = 0; s < NUM_SHELVES; s++) {
+  const y = SHELF_START_Y + s * SHELF_SPACING;
+  const data = shelfData[s];
+
+  const shelfGeo = new THREE.BoxGeometry(SHELF_W, SHELF_H, SHELF_D);
+  const shelf = new THREE.Mesh(shelfGeo, woodMat);
+  shelf.position.set(0, y, 0);
+  shelf.receiveShadow = true; shelf.castShadow = true;
+  shelfGroup.add(shelf);
+
+  const shelfLight = new THREE.PointLight(data.glowColor, 0.6, 5);
+  shelfLight.position.set(0, y + 0.8, 0.5);
+  shelfGroup.add(shelfLight);
+
+  // Ürünlerin Dizilimi
+  const spacing = SHELF_W / (PRODUCTS_PER_SHELF + 1);
+  for (let p = 0; p < PRODUCTS_PER_SHELF; p++) {
+    const px = -SHELF_W / 2 + spacing * (p + 1);
+    const product = data.shape === "can" ? makeCan(data) : makeBottle(data);
+    const productY = y + SHELF_H / 2 + (data.shape === "can" ? 0.525 : 0.44);
+    product.position.set(px, productY, 0);
+    product.rotation.y = (Math.random() - 0.5) * 0.18;
+    
+    shelfGroup.add(product);
+    products.push(product);
+  }
+}
+
+// ─── LEGEND ────────────────────────────────────────────────────────────────
+const legendEl = document.getElementById('legend');
+shelfData.forEach((d, i) => {
+  const item = document.createElement('div');
+  item.className = 'legend-item';
+  const dot = document.createElement('div');
+  dot.className = 'legend-dot';
+  dot.style.background = '#' + d.bodyColor.toString(16).padStart(6, '0');
+  item.appendChild(dot);
+  item.appendChild(document.createTextNode(`${d.icon} ${d.name}`));
+  legendEl.appendChild(item);
+});
+
+// ─── CONTROLS WITH LIMITS (120 Derece ve Dikey Kilit Ekli) ──────────────────
+let isMouseDown = false, lastMouseX = 0, lastMouseY = 0;
+let rotX = 0.1, rotY = 0, zoomDist = 24, autoRotate = false;
+
+const canvas = renderer.domElement;
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 0) { isMouseDown = true; }
+  lastMouseX = e.clientX; lastMouseY = e.clientY;
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+window.addEventListener('mouseup', () => { isMouseDown = false; });
+
+window.addEventListener('mousemove', e => {
+  if (isMouseDown) {
+    // Sağa-Sola Dönüş Sınırı (Maks 120 Derece -> -60° ile +60° arası)
+    rotY += (e.clientX - lastMouseX) * 0.008;
+    rotY = Math.max(-1.047, Math.min(1.047, rotY));
+
+    // Aşağı-Yukarı Eğilme Sınırı (Maks -15° ile +30° arası)
+    rotX += (e.clientY - lastMouseY) * 0.006;
+    rotX = Math.max(-0.26, Math.min(0.52, rotX));
+  }
+  lastMouseX = e.clientX; lastMouseY = e.clientY;
+});
+
+canvas.addEventListener('wheel', e => {
+  zoomDist = Math.max(12, Math.min(40, zoomDist + e.deltaY * 0.03));
+});
+
+// Mobil Dokunmatik Sınırları
+canvas.addEventListener('touchstart', e => {
+  if (e.touches.length === 1) {
+    isMouseDown = true;
+    lastMouseX = e.touches[0].clientX; lastMouseY = e.touches[0].clientY;
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 1 && isMouseDown) {
+    rotY += (e.touches[0].clientX - lastMouseX) * 0.008;
+    rotY = Math.max(-1.047, Math.min(1.047, rotY));
+
+    rotX += (e.touches[0].clientY - lastMouseY) * 0.006;
+    rotX = Math.max(-0.26, Math.min(0.52, rotX));
+
+    lastMouseX = e.touches[0].clientX; lastMouseY = e.touches[0].clientY;
+  }
+}, { passive: true });
+canvas.addEventListener('touchend', () => { isMouseDown = false; }, { passive: true });
+
+function resetCamera() { rotX = 0.1; rotY = 0; zoomDist = 24; }
+function autoRotateToggle() {
+  autoRotate = !autoRotate;
+  document.querySelector('.ctrl-btn:last-child').textContent = autoRotate ? '⏹ DUR' : '⟳ OTO';
+}
+
+// ─── ANIMATE ───────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  if (autoRotate) {
+    rotY += 0.005;
+    // Otomatik döndürmede de sınıra çarparsa geri dönsün
+    if(rotY > 1.047 || rotY < -1.047) rotY = -rotY;
+  }
+
+  camera.position.x = zoomDist * Math.cos(rotX) * Math.sin(rotY);
+  camera.position.y = zoomDist * Math.sin(rotX);
+  camera.position.z = zoomDist * Math.cos(rotX) * Math.cos(rotY);
+  camera.lookAt(0, 0, 0);
+
+  shelfGroup.position.y = Math.sin(clock.getElapsedTime() * 0.3) * 0.04;
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// FLUTTER MANUEL SİMÜLASYON FONKSİYONU
+window.refreshStock = function() {
+  if(products.length > 0) {
+    products.forEach(p => {
+      p.visible = Math.random() > 0.4;
+    });
+  }
+};
+
+// SAHA KOMUTANI NOKTA ATIŞI GÜNCELLEME (4x4)
+window.updateSpecificProduct = function(row, col, status) {
+    console.log("Güncellendi", row, "Sütun:", col, "Durum:", status);
+    const targetIndex = (row * 4) + col;
+    
+    if (products && products[targetIndex]) {
+        if (status === "BOS") {
+            products[targetIndex].visible = false; 
+        } else {
+            products[targetIndex].visible = true;  
+        }
+    } else {
+        console.error("Hedef indeks bulunamadı:", targetIndex);
+    }
+};
+</script>
+</body>
+</html>
